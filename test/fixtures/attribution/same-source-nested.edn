@@ -1,0 +1,5 @@
+{:fixture/id :attribution-same-source-nested
+ :fixture/note "Synthetic positive: parent source record with same-source metadata block holding the retrieval date. Source: UN SDG Global Database (UNSD)."
+ :source "https://unstats.un.org/sdgapi"
+ :meta {:retrieved-at "2026-12-03"}
+ :entries []}

@@ -183,10 +183,14 @@
          ["ZB18-R3-NG04" "rejects missing retrieval date" "missing-date.edn" #"lacks a retrieval date"]
          ["ZB18-R3-NG04" "rejects wrong-type retrieval date" "wrong-type-date.edn" #"invalid retrieval date"]
          ["ZB18-R3-NG04" "rejects mixed dated/dateless sources" "mixed-sources.edn" #"lacks a retrieval date"]
-         ["ZB18-R3-NG04" "rejects unrelated access key" "unrelated-access-key.edn" #"lacks a retrieval date"]]]
+         ["ZB18-R3-NG04" "rejects unrelated access key" "unrelated-access-key.edn" #"lacks a retrieval date"]
+         ["ZB18-R3-NG04" "rejects dateless parent with dated child record" "parent-missing-child-dated.edn" #"lacks a retrieval date"]]]
   (check-run id (str "verify-attribution " desc)
              [(R "bin" "verify-attribution.cljk") (R "test" "fixtures" "attribution" fname)]
              repo-root false why))
+(check-run "ZB18-R3-NG04" "verify-attribution passes same-source nested metadata"
+           [(R "bin" "verify-attribution.cljk") (R "test" "fixtures" "attribution" "same-source-nested.edn")]
+           repo-root true)
 
 ;; ---- NG05: a country-name swap is caught by the names-aware check.
 (defn name-diff [live dated]

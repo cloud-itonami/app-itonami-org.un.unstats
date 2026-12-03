@@ -16,7 +16,7 @@ with the files as committed at the fixed commit `c5ac4064457a45260ae17146f80a95e
 (PR base, before the wording fixes), not with current working files:
 
     git show c5ac4064457a45260ae17146f80a95e121648bff:raw/source-catalog.edn | shasum -a 256
-    # == 904710a8e794f3b1c2b88680ce48ef1d5cef37b5109507f193d28016fc7a8fa6 (manifest row + receipt digest)
+    # == 904710a8e794f3b1c2b88680ce48ee1d5cef37b5109507f193d28016fc7a8fa6 (manifest row + receipt digest)
 
 Do NOT verify old receipts against current working files: README, DIFF.edn and
 the catalog wording changed afterwards (Legal #246/e10536, App QA #620) without

@@ -4,12 +4,13 @@
 ;; are unconfirmed (Legal #246/e10536); this check proves the recorded source
 ;; (UN SDG Global Database / UNSD M49, fetch URL and retrieval date)
 ;; propagates into derived datoms instead of living only in README.
-;; Retrieval dates are validated per source record (App QA #620/e12172): a
-;; map is a source record when it carries a source key (:source, :source-url,
+;; Retrieval dates are validated per source record (App QA #620/e12172/e12186):
+;; a map is a source record when it carries a source key (:source, :source-url,
 ;; :source-domain, :urls); each such record must hold a valid retrieval date
-;; under a retrieval key (:retrieved-at, :retrieved, :accessed) in the same
-;; map or in a directly nested map. Values must be date strings (or lists of
-;; them) with real calendar dates. Unrelated keys never count.
+;; under a retrieval key (:retrieved-at, :retrieved, :accessed) in the same map
+;; or in a directly nested metadata map. A nested map that is itself a source
+;; record never donates dates to its parent. Values must be date strings (or
+;; lists of them) with real calendar dates. Unrelated keys never count.
 ;; File reads only, no network.
 ;; Usage: nbb bin/verify-attribution.cljk [path ...] (default: derived)
 (ns verify-attribution
@@ -65,11 +66,17 @@
                     (doseq [[_ v] node] (all-maps v acc)))
     (or (sequential? node) (set? node)) (doseq [x node] (all-maps x acc)))
   acc)
-;; Retrieval values of one record: same map plus directly nested maps.
+;; Retrieval values of one record: same map plus directly nested maps that
+;; are not independent source records themselves (App QA #620/e12186). A
+;; nested map carrying its own source key is checked as its own record and
+;; never donates dates to the parent; same-source metadata blocks without a
+;; source key still count.
+(defn child-record? [m]
+  (boolean (seq (source-entries m))))
 (defn record-dates [m]
   (let [own (map #(get m %) (retrieval-entries m))
         nested (mapcat (fn [cm] (map #(get cm %) (retrieval-entries cm)))
-                       (filterv map? (vals m)))]
+                       (filterv #(and (map? %) (not (child-record? %))) (vals m)))]
     (concat own nested)))
 (defn flat-dates [vs]
   (mapcat #(if (or (sequential? %) (set? %)) (seq %) [%]) vs))
