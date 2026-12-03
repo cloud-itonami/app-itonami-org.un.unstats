@@ -1,0 +1,6 @@
+{:crosswalk/id :fixture-crosswalk
+ :crosswalk/note "Synthetic 2-entry crosswalk. Codes 001/002 are not real M49 assignments here."
+ :crosswalk/retrieved-at "2026-12-03"
+ :crosswalk/entries
+ [{:geo/m49 "001" :country/iso3 "FIX" :country/name "Fixtureland Alpha"}
+  {:geo/m49 "002" :country/iso3 "DEM" :country/name "Demoland Beta"}]}

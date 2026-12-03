@@ -1,0 +1,4 @@
+{:fixture/id :attribution-missing-date
+ :fixture/note "Synthetic negative: source record without any retrieval key. Source: UN SDG Global Database (UNSD)."
+ :source "https://unstats.un.org/sdgapi"
+ :entries []}

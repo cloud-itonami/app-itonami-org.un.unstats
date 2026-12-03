@@ -1,0 +1,5 @@
+{:fixture/id :attribution-nil-date
+ :fixture/note "Synthetic negative: source marker present, retrieval value nil. Source: UN SDG Global Database (UNSD) (https://unstats.un.org/sdgapi, retrieved DATE-MISSING)."
+ :source "https://unstats.un.org/sdgapi"
+ :retrieved-at nil
+ :entries []}

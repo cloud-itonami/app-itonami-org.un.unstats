@@ -1,0 +1,94 @@
+#!/usr/bin/env nbb
+;; AWAI-3618 (ZB18-R3-SG01): executable series-addition checklist. Adding an
+;; SDG series means appending one dated page group to raw/source-catalog.edn
+;; under :series; this script verifies that group for a single series code:
+;; endpoint URL shape (UN SDG API Series/Data with seriesCode + timePeriod),
+;; every listed file exists with matching sha256/bytes, page metadata agrees
+;; with the response body, pages 1..totalPages are all present, and record
+;; counts sum to totalElements. It never overwrites existing rows.
+;; File reads only, no network.
+;; Usage: nbb bin/verify-series-addition.cljk <catalog-path> <series-code>
+(ns verify-series-addition
+  (:require [cljs.reader :as reader]
+            [clojure.string :as str]))
+
+(def fs (js/require "fs"))
+(def path-mod (js/require "path"))
+(def crypto (js/require "crypto"))
+(defn fail [msg]
+  (binding [*print-fn* *print-err-fn*]
+    (println (str "FAIL: " msg)))
+  (throw (js/Error. msg)))
+
+(def cli-args (vec *command-line-args*))
+(when (< (count cli-args) 2)
+  (fail "usage: nbb bin/verify-series-addition.cljk <catalog-path> <series-code>"))
+(def catalog-path (get cli-args 0))
+(def series-code (get cli-args 1))
+
+(when-not (.existsSync fs catalog-path)
+  (fail (str "missing catalog " catalog-path)))
+(def catalog (reader/read-string (.toString (.readFileSync fs catalog-path))))
+(def rows (filterv #(= (:series %) series-code) (vec (:series catalog))))
+(when (empty? rows)
+  (fail (str "series " series-code " has no :series rows in " catalog-path)))
+
+;; Step 1: every row carries the endpoint pin, file pin, and retrieval stamp.
+(doseq [{:keys [path sha256 bytes url page-number total-pages total-elements
+                time-period retrieved-at]} rows]
+  (doseq [[k v] {:path path :sha256 sha256 :bytes bytes :url url
+                 :page-number page-number :total-pages total-pages
+                 :total-elements total-elements :time-period time-period
+                 :retrieved-at retrieved-at}]
+    (when (nil? v)
+      (fail (str "series " series-code " row " path " lacks " k))))
+  (when-not (and (str/includes? url "unstats.un.org/sdgapi/v1/sdg/Series/Data")
+                 (str/includes? url (str "seriesCode=" series-code))
+                 (str/includes? url "timePeriod="))
+    (fail (str "series " series-code " row " path " URL is not a pinned SDG Series/Data endpoint: " url))))
+(println (str "step 1 ok: " (count rows) " rows pinned (endpoint + sha256 + bytes + retrieved-at)"))
+
+;; Step 2: listed files exist with matching bytes and sha256.
+(doseq [{:keys [path sha256 bytes]} rows]
+  (when-not (.existsSync fs path)
+    (fail (str "missing series file " path)))
+  (let [buf (.readFileSync fs path)
+        actual (-> (.createHash crypto "sha256") (.update buf) (.digest "hex"))]
+    (when-not (= actual sha256)
+      (fail (str "sha256 mismatch for " path)))
+    (when-not (= (.-length buf) bytes)
+      (fail (str "bytes mismatch for " path)))))
+(println (str "step 2 ok: " (count rows) " files match sha256 + bytes"))
+
+;; Step 3: page metadata agrees with each response body; pages are complete.
+(def by-period (group-by :time-period rows))
+(doseq [[period pages] by-period]
+  (let [parsed (mapv (fn [{:keys [path page-number total-pages total-elements]}]
+                       (let [doc (js/JSON.parse (.toString (.readFileSync fs path)))]
+                         {:path path
+                          :row-page page-number :row-total-pages total-pages
+                          :row-total total-elements
+                          :doc-page (.-pageNumber doc)
+                          :doc-total-pages (.-totalPages doc)
+                          :doc-total (.-totalElements doc)
+                          :records (.-length (.-data doc))}))
+                     pages)
+        totals (set (map :doc-total parsed))]
+    (when-not (= 1 (count totals))
+      (fail (str "series " series-code " period " period " pages disagree on totalElements")))
+    (doseq [{:keys [path row-page row-total doc-page doc-total doc-total-pages row-total-pages]} parsed]
+      (when (or (not= doc-page row-page) (not= doc-total row-total)
+                (not= doc-total-pages row-total-pages))
+        (fail (str "series " series-code " row " path " metadata differs from response body"))))
+    (let [have (set (map :doc-page parsed))
+          want (set (range 1 (inc (:doc-total-pages (first parsed)))))]
+      (when-not (= have want)
+        (fail (str "series " series-code " period " period " pages present "
+                   (sort have) " expected " (sort want)))))
+    (let [records (reduce + 0 (map :records parsed))]
+      (when-not (= records (first totals))
+        (fail (str "series " series-code " period " period " records " records
+                   " differ from totalElements " (first totals)))))))
+(println (str "step 3 ok: pages complete and records sum to totalElements in "
+              (count by-period) " period group(s)"))
+(println (str "series " series-code " addition checklist: ALL STEPS PASSED"))

@@ -1,0 +1,353 @@
+#!/usr/bin/env nbb
+;; AWAI-3618 (ZB18-R3 negative controls): regression harness for the unstats
+;; dataset. Runs the three committed verifiers (NG01) plus executable checks
+;; for hash drift with DIFF.edn (NG02), dated-set authorization (NG03),
+;; source attribution in derived/*.edn (NG04), country-name swap (NG05),
+;; downstream pointer pin with qualified repo name (BR01), set-level pin
+;; semantics (DR01), series addition (SG01), and licence-pending isolation.
+;; Synthetic fixtures live under test/fixtures/; no network, file reads and
+;; local verifier runs only.
+;; Usage (from the repo root): nbb test/run.cljk
+(ns zb18-r3-negcontrols
+  (:require [cljs.reader :as reader]
+            [clojure.set :as cset]
+            [clojure.string :as str]))
+
+(def fs (js/require "fs"))
+(def path-mod (js/require "path"))
+(def cp (js/require "child_process"))
+
+(def repo-root (.cwd js/process))
+(defn R [& parts] (str repo-root "/" (str/join "/" parts)))
+(defn read-edn [p] (reader/read-string (.toString (.readFileSync fs p))))
+
+(def failures (atom []))
+(def passes (atom 0))
+(defn check [id desc ok?]
+  (if ok?
+    (do (swap! passes inc) (println (str "PASS [" id "] " desc)))
+    (do (swap! failures conj id) (println (str "FAIL [" id "] " desc)))))
+
+(defn run-nbb
+  "Run nbb with args in cwd. Returns {:status n :out string}."
+  [args cwd]
+  (let [res (.spawnSync cp "nbb" (clj->js args) #js {:cwd cwd :encoding "utf8"})]
+    {:status (.-status res)
+     :out (str (or (.-stdout res) "") (or (.-stderr res) ""))}))
+
+(defn check-run
+  [id desc args cwd expect-zero? & [must-match]]
+  (let [{:keys [status out]} (run-nbb args cwd)
+        ok? (and (= (= status 0) expect-zero?)
+                 (or (nil? must-match) (boolean (re-find must-match out))))]
+    (check id (str desc " (exit " status ")") ok?)
+    (when-not ok? (println (str "---- output:\n" out "\n----")))))
+
+(println "ZB18-R3 negcontrols harness (synthetic fixtures + committed verifiers)")
+
+;; ---- NG01: the three committed verifiers execute and pass on this tree.
+(check-run "ZB18-R3-NG01" "verify-source-catalog passes"
+           [(R "bin" "verify-source-catalog.cljk")] repo-root true)
+(check-run "ZB18-R3-NG01" "verify-m49-crosswalk-pin passes"
+           [(R "bin" "verify-m49-crosswalk-pin.cljk")] repo-root true)
+(check-run "ZB18-R3-NG01" "verify-sdg-gap-list passes"
+           [(R "bin" "verify-sdg-gap-list.cljk")] repo-root true)
+(check-run "ZB18-R3-NG01" "verify-source-catalog passes on synthetic pass-shape fixture"
+           [(R "bin" "verify-source-catalog.cljk")]
+           (R "test" "fixtures" "catalog-pass") true)
+
+;; ---- NG02: hash drift forces a dated set + DIFF, never a silent overwrite.
+(check-run "ZB18-R3-NG02" "tampered bytes fail verification (sha256 mismatch)"
+           [(R "bin" "verify-source-catalog.cljk")]
+           (R "test" "fixtures" "catalog-tamper") false #"sha256 mismatch")
+(check-run "ZB18-R3-NG02" "unlisted file fails verification"
+           [(R "bin" "verify-source-catalog.cljk")]
+           (R "test" "fixtures" "catalog-unlisted") false #"unlisted file")
+
+(def diff (read-edn (R "derived" "2026-11-21" "DIFF.edn")))
+(check "ZB18-R3-NG02" "DIFF.edn carries id/note/crosswalk/sdg/sources"
+       (= #{:diff/id :diff/note :crosswalk :sdg :diff/sources}
+          (set (keys diff))))
+(let [cw (:crosswalk diff)]
+  (check "ZB18-R3-NG02" "DIFF crosswalk records old/new + code sets + ISO3/name diffs"
+         (= #{:old :new :codes-only-in-old :codes-only-in-new
+              :codes-in-both :iso3-differ :name-differ}
+            (set (keys cw))))
+  (check "ZB18-R3-NG02" "DIFF crosswalk old/new paths exist on disk"
+         (and (.existsSync fs (R (:path (:old cw))))
+              (.existsSync fs (R (:path (:new cw))))))
+  (check "ZB18-R3-NG02" "DIFF crosswalk entry counts match the catalogued crosswalks"
+         (and (= 248 (:entries (:old cw))) (= 248 (:entries (:new cw))))))
+;; ---- QA #620-3: corrected bytes are recorded beside (never over) the
+;; fetched-bytes history. Receipts keep pointing at the old bytes; no
+;; uncommitted bytes are mapped to existing CIDs and nothing was re-uploaded.
+(def corrections (read-edn (R "storage" "byte-corrections.edn")))
+(def manifest-by-path
+  (into {} (map (juxt :path identity)
+                (vec (:files (read-edn (R "storage" "cid-manifest.edn")))))))
+(check "ZB18-R3-QA3" "corrections file records exactly the two drifted files"
+       (= #{"derived/2026-11-21/DIFF.edn" "raw/source-catalog.edn"}
+          (set (map :path (:corrections/entries corrections)))))
+(doseq [{:keys [path old new]} (:corrections/entries corrections)]
+  (let [row (get manifest-by-path path)
+        buf (.readFileSync fs (R path))
+        actual-bytes (.-length buf)
+        actual-sha (-> (.createHash (js/require "crypto") "sha256")
+                         (.update buf) (.digest "hex"))]
+    (check "ZB18-R3-QA3" (str "manifest keeps the fetched-bytes history for " path)
+           (= (select-keys row [:bytes :sha256 :cid]) old))
+    (check "ZB18-R3-QA3" (str "working file matches the recorded correction for " path)
+           (and (= actual-bytes (:bytes new)) (= actual-sha (:sha256 new))))
+    (check "ZB18-R3-QA3" (str "correction differs from history for " path)
+           (or (not= (:bytes old) (:bytes new))
+               (not= (:sha256 old) (:sha256 new)))))
+  (let [receipt (js/JSON.parse
+                 (.toString
+                  (.readFileSync fs (R "storage" "yataverse-receipts"
+                                       (str (str/replace path "/" "--") ".json")))))]
+    (check "ZB18-R3-QA3" (str "receipt still points at the fetched bytes for " path)
+           (and (= (.-bytes receipt) (:bytes old))
+                (= (.-cid receipt) (:cid old))))))
+;; Old bytes are the files as committed at the fixed PR base: the corrections
+;; ledger maps history, not a re-upload (App QA #620/e12172 §3).
+(def qa3-base "c5ac4064457a45260ae17146f80a95e121648bff")
+(doseq [{:keys [path old]} (:corrections/entries corrections)]
+  (let [res (.spawnSync cp "git" (clj->js ["show" (str qa3-base ":" path)])
+                        #js {:cwd repo-root})
+        ok? (= (.-status res) 0)
+        buf (when ok? (.-stdout res))
+        actual-sha (when buf
+                     (-> (.createHash (js/require "crypto") "sha256")
+                         (.update buf) (.digest "hex")))]
+    (check "ZB18-R3-QA3" (str "fixed base holds the fetched bytes for " path)
+           (and ok?
+                (= (.-length buf) (:bytes old))
+                (= actual-sha (:sha256 old))))))
+(check "ZB18-R3-NG02" "DIFF covers both SDG series with zero value drift"
+       (and (= 2 (count (:sdg diff)))
+            (every? #(and (= 0 (:area-codes-value-differ-count % 0))
+                           (= 0 (:records-value-differ-count % 0))
+                           (.existsSync fs (R (get-in % [:old :path])))
+                           (.existsSync fs (R (get-in % [:new :path]))))
+                    (:sdg diff))))
+
+;; ---- NG03: consumers resolve the pinned crosswalk until a migration is recorded.
+(def catalog (read-edn (R "raw" "source-catalog.edn")))
+(def pinned-path "derived/m49-iso3.edn")
+(check "ZB18-R3-NG03" "catalog :sources pins the pinned crosswalk path"
+       (= pinned-path (some :derived-path (:sources catalog))))
+(def gap-doc (read-edn (R "derived" "sdg-aggregates-without-iso3.edn")))
+(check "ZB18-R3-NG03" "gap list crosswalk pins the pinned crosswalk path"
+       (= pinned-path (get-in gap-doc [:gap-list/crosswalk :path])))
+
+(def dated-ref "2026-11-21/m49-iso3")
+(def dated-allow #{"raw/source-catalog.edn"
+                   "derived/2026-11-21/DIFF.edn"
+                   "storage/cid-manifest.edn"
+                   "README.md"
+                   "bin/verify-m49-crosswalk-pin.cljk"})
+(def dated-users (atom []))
+(defn scan-dated [dir]
+  (doseq [e (.readdirSync fs dir #js {:withFileTypes true})]
+    (let [n (.-name e)]
+      (when-not (or (= n ".git") (= n ".datalad") (= n "test"))
+        (let [p (.join path-mod dir n)]
+          (cond
+            (.isDirectory e) (scan-dated p)
+            (and (.isFile e) (boolean (re-find #"\.(cljk|edn|md)$" n)))
+            (let [text (try (.toString (.readFileSync fs p))
+                            (catch js/Error _ nil))]
+              (when (and text (str/includes? text dated-ref))
+                (swap! dated-users conj (.relative path-mod repo-root p))))))))))
+(scan-dated repo-root)
+(let [extra (remove dated-allow @dated-users)]
+  (check "ZB18-R3-NG03" "no consumer outside the allowlist resolves the dated copy"
+         (empty? extra))
+  (when-not (empty? extra)
+    (println (str "---- dated-copy users outside allowlist: " (vec extra)))))
+
+;; ---- NG04: source attribution propagates into every derived/*.edn.
+(check-run "ZB18-R3-NG04" "verify-attribution passes on derived/"
+           [(R "bin" "verify-attribution.cljk") (R "derived")] repo-root true)
+(check-run "ZB18-R3-NG04" "verify-attribution passes on synthetic attributed file"
+           [(R "bin" "verify-attribution.cljk") (R "test" "fixtures" "attribution" "good.edn")]
+           repo-root true)
+(check-run "ZB18-R3-NG04" "verify-attribution rejects synthetic unattributed file"
+           [(R "bin" "verify-attribution.cljk") (R "test" "fixtures" "attribution" "bad.edn")]
+           repo-root false #"without source attribution")
+(doseq [[id desc fname why]
+        [["ZB18-R3-NG04" "rejects nil retrieval date" "nil-date.edn" #"lacks a retrieval date"]
+         ["ZB18-R3-NG04" "rejects empty retrieval date" "empty-date.edn" #"invalid retrieval date"]
+         ["ZB18-R3-NG04" "rejects invalid retrieval date" "invalid-date.edn" #"invalid retrieval date"]
+         ["ZB18-R3-NG04" "rejects unrelated date" "unrelated-date.edn" #"lacks a retrieval date"]
+         ["ZB18-R3-NG04" "rejects missing retrieval date" "missing-date.edn" #"lacks a retrieval date"]
+         ["ZB18-R3-NG04" "rejects wrong-type retrieval date" "wrong-type-date.edn" #"invalid retrieval date"]
+         ["ZB18-R3-NG04" "rejects mixed dated/dateless sources" "mixed-sources.edn" #"lacks a retrieval date"]
+         ["ZB18-R3-NG04" "rejects unrelated access key" "unrelated-access-key.edn" #"lacks a retrieval date"]
+         ["ZB18-R3-NG04" "rejects dateless parent with dated child record" "parent-missing-child-dated.edn" #"lacks a retrieval date"]]]
+  (check-run id (str "verify-attribution " desc)
+             [(R "bin" "verify-attribution.cljk") (R "test" "fixtures" "attribution" fname)]
+             repo-root false why))
+(check-run "ZB18-R3-NG04" "verify-attribution passes same-source nested metadata"
+           [(R "bin" "verify-attribution.cljk") (R "test" "fixtures" "attribution" "same-source-nested.edn")]
+           repo-root true)
+
+;; ---- NG05: a country-name swap is caught by the names-aware check.
+(defn name-diff [live dated]
+  (let [l (into {} (map (juxt :geo/m49 :country/name) live))
+        d (into {} (map (juxt :geo/m49 :country/name) dated))]
+    (set (filter #(not= (get l %) (get d %)) (keys l)))))
+(def live-entries (vec (:crosswalk/entries (read-edn (R pinned-path)))))
+(def dated-entries (vec (:crosswalk/entries
+                         (read-edn (R "derived" "2026-11-21" "m49-iso3.edn")))))
+(def real-diff (name-diff live-entries dated-entries))
+(check "ZB18-R3-NG05" "real pinned-vs-dated name drift is exactly M49 520"
+       (= #{"520"} real-diff))
+(let [recorded (set (map :geo/m49 (:name-differ (:crosswalk diff))))]
+  (check "ZB18-R3-NG05" "DIFF.edn records exactly the observed name drift"
+         (= real-diff recorded)))
+(def fx-pinned (:crosswalk/entries (read-edn (R "test" "fixtures" "crosswalk" "pinned.edn"))))
+(def fx-recorded (:crosswalk/entries (read-edn (R "test" "fixtures" "crosswalk" "recorded.edn"))))
+(def fx-swapped (:crosswalk/entries (read-edn (R "test" "fixtures" "crosswalk" "swapped.edn"))))
+(check "ZB18-R3-NG05" "recorded single rename passes names-aware"
+       (= (name-diff fx-pinned fx-recorded) #{"001"}))
+(check "ZB18-R3-NG05" "transposed names fail names-aware (unrecorded 002)"
+       (= (cset/difference (name-diff fx-pinned fx-swapped) #{"001"}) #{"002"}))
+(check-run "ZB18-R3-NG05" "set-level pin passes on transposed names (documents the blindness)"
+           [(R "bin" "verify-m49-crosswalk-pin.cljk")
+            (R "test" "fixtures" "crosswalk" "swapped.edn") "2"
+            (R "test" "fixtures" "crosswalk" "pinned.edn")]
+           repo-root true)
+
+;; ---- BR01: downstream pointer pin with the qualified repo name.
+(def consumers (vec (:consumers catalog)))
+(check "ZB18-R3-BR01" "source catalog names at least one downstream consumer"
+       (>= (count consumers) 1))
+(doseq [{:keys [repository revision observed-at]} consumers]
+  (check "ZB18-R3-BR01" (str "consumer repo is qualified: " repository)
+         (boolean (re-matches #"^cloud-itonami\/[A-Za-z0-9_.\-]+" (str repository))))
+  (check "ZB18-R3-BR01" "consumer revision is a 40-hex pin"
+         (boolean (re-matches #"^[0-9a-f]{40}$" (str revision))))
+  (check "ZB18-R3-BR01" "consumer pin carries an observation date"
+         (boolean (re-matches #"^20\d\d-\d\d-\d\d" (str observed-at)))))
+(defn stale-hits [dir ext-re needle]
+  (let [hits (atom [])
+        stack (atom [dir])]
+    (loop []
+      (when-not (empty? @stack)
+        (let [d (peek @stack)]
+          (swap! stack pop)
+          (doseq [e (.readdirSync fs d #js {:withFileTypes true})]
+            (let [p (.join path-mod d (.-name e))]
+              (cond
+                (.isDirectory e) (swap! stack conj p)
+                (and (.isFile e) (boolean (re-find ext-re (.-name e))))
+                (let [text (try (.toString (.readFileSync fs p))
+                                (catch js/Error _ nil))]
+                  (when (and text (str/includes? text needle))
+                    (swap! hits conj (.relative path-mod repo-root p))))))))
+        (recur)))
+    @hits))
+;; ---- QA #620-4: no-arg default (2026-11-21) vs unverified production args.
+(check "ZB18-R3-QA4" "catalog :reads states the default and the unverified production args"
+       (let [reads (:reads (first consumers))]
+         (and (str/includes? (str reads) "2026-11-21")
+              (str/includes? (str reads) "unverified"))))
+(check "ZB18-R3-QA4" "README dated-set section states the unverified production args"
+       (let [text (.toString (.readFileSync fs (R "README.md")))]
+         (and (str/includes? text "引数なし既定で `2026-11-21`")
+              (str/includes? text "実際の稼働引数は未確認"))))
+(check "ZB18-R3-BR01" "stale pre-move consumer name is gone from README/catalog/derived/bin"
+       (let [needle "etzhayyim/global-energy-datoms"
+             hits (concat (stale-hits (R "raw") #"\.(edn|json|html)$" needle)
+                          (stale-hits (R "derived") #"\.edn$" needle)
+                          (stale-hits (R "bin") #"\.cljk$" needle)
+                          (when (str/includes? (.toString (.readFileSync fs (R "README.md"))) needle)
+                            ["README.md"]))]
+         (when-not (empty? hits)
+           (println (str "---- stale consumer name in: " (vec hits))))
+         (empty? hits)))
+
+;; ---- DR01: the pin is documented as set-level, never bytes.
+(check "ZB18-R3-DR01" "pin script header documents set-level (not byte) semantics"
+       (boolean (re-find #"Set-level pin"
+                         (.toString (.readFileSync fs (R "bin" "verify-m49-crosswalk-pin.cljk"))))))
+
+;; ---- SG01: adding a series is an executable checklist.
+(check-run "ZB18-R3-SG01" "series checklist passes for EG_ACS_ELEC"
+           [(R "bin" "verify-series-addition.cljk") (R "raw" "source-catalog.edn") "EG_ACS_ELEC"]
+           repo-root true)
+(check-run "ZB18-R3-SG01" "series checklist passes for EG_FEC_RNEW"
+           [(R "bin" "verify-series-addition.cljk") (R "raw" "source-catalog.edn") "EG_FEC_RNEW"]
+           repo-root true)
+(check-run "ZB18-R3-SG01" "series checklist passes on synthetic complete group"
+           [(R "bin" "verify-series-addition.cljk") "catalog.edn" "EG_FIX2"]
+           (R "test" "fixtures" "series-pass") true)
+(check-run "ZB18-R3-SG01" "series checklist rejects synthetic incomplete group"
+           [(R "bin" "verify-series-addition.cljk") "catalog.edn" "EG_FIX3"]
+           (R "test" "fixtures" "series-missing-page") false #"pages present")
+
+;; ---- Licence-pending isolation: quarantine declared, no grant present.
+(check-run "ZB18-R3-LIC" "license isolation holds on this tree"
+           [(R "bin" "verify-license-isolation.cljk")] repo-root true)
+(check-run "ZB18-R3-LIC" "license isolation passes on clean fixture"
+           [(R "bin" "verify-license-isolation.cljk")
+            "test/fixtures/license/clean" "pending.edn"]
+           repo-root true)
+;; The LICENSE-grant negative runs in a dedicated scratch area created at
+;; runtime and removed in a finally: no LICENSE is committed, and a failed
+;; run cannot leave the grant behind.
+(def lic-scratch (R "test" ".scratch" "license-present"))
+(when (.existsSync fs lic-scratch)
+  (.rmSync fs lic-scratch #js {:recursive true :force true}))
+(.mkdirSync fs lic-scratch #js {:recursive true})
+(.writeFileSync fs (.join path-mod lic-scratch "pending.edn") "[]")
+(.writeFileSync fs (.join path-mod lic-scratch "LICENSE")
+                "Fixture license grant. Must never appear while the rights-holder decision is pending.\n")
+(try
+  (check-run "ZB18-R3-LIC" "license isolation rejects a LICENSE grant in dedicated scratch"
+             [(R "bin" "verify-license-isolation.cljk") lic-scratch "pending.edn"]
+             repo-root false #"license grant present")
+  (finally (.rmSync fs lic-scratch #js {:recursive true :force true})))
+(check "ZB18-R3-LIC" "generated LICENSE scratch is cleaned up"
+       (not (.existsSync fs lic-scratch)))
+(check-run "ZB18-R3-LIC" "license isolation rejects an undeclared marked fixture"
+           [(R "bin" "verify-license-isolation.cljk")
+            "test/fixtures/license/undeclared-marked" "pending.edn"]
+           repo-root false #"quarantine")
+(check-run "ZB18-R3-LIC" "license isolation rejects a missing declared fixture"
+           [(R "bin" "verify-license-isolation.cljk")
+            "test/fixtures/license/missing-declared" "pending.edn"]
+           repo-root false #"missing")
+(check-run "ZB18-R3-LIC" "license isolation rejects a missing quarantine directory"
+           [(R "bin" "verify-license-isolation.cljk")
+            "test/fixtures/license/missing-dir" "pending.edn"]
+           repo-root false #"quarantine directory")
+;; Hidden directories are scanned unless explicitly skipped (App QA #620/e12172):
+;; a synthetic LICENSE and an undeclared pending marker in a runtime hidden
+;; directory at the repo root must both fail, with cleanup in a finally.
+(def lic-hidden (R ".hidden-qa"))
+(when (.existsSync fs lic-hidden)
+  (.rmSync fs lic-hidden #js {:recursive true :force true}))
+(.mkdirSync fs lic-hidden #js {:recursive true})
+(.writeFileSync fs (.join path-mod lic-hidden "LICENSE")
+                "Fixture license grant in a hidden directory.\n")
+(try
+  (check-run "ZB18-R3-LIC" "license isolation rejects a hidden-directory LICENSE"
+             [(R "bin" "verify-license-isolation.cljk")] repo-root false #"license grant present")
+  (finally (.rmSync fs lic-hidden #js {:recursive true :force true})))
+(.mkdirSync fs lic-hidden #js {:recursive true})
+(.writeFileSync fs (.join path-mod lic-hidden "evil.md")
+                "Fixture file whose license is pending rights-holder decision but undeclared.\n")
+(try
+  (check-run "ZB18-R3-LIC" "license isolation rejects an undeclared hidden marker"
+             [(R "bin" "verify-license-isolation.cljk")] repo-root false #"quarantine")
+  (finally (.rmSync fs lic-hidden #js {:recursive true :force true})))
+(check "ZB18-R3-LIC" "hidden-directory scratch is cleaned up"
+       (not (.existsSync fs lic-hidden)))
+
+(println (str "checks passed: " @passes ", failed: " (count @failures)))
+(when-not (empty? @failures)
+  (println (str "failed ids: " (str/join ", " @failures)))
+  (throw (js/Error. "ZB18-R3 harness: failures present")))
+(println "ZB18-R3 harness: ALL CHECKS PASSED")

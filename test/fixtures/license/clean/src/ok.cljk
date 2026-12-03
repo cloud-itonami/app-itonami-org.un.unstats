@@ -1,0 +1,4 @@
+#!/usr/bin/env nbb
+;; Fixture: ordinary file with no pending marker.
+(ns fixture-ok)
+(println "ok")

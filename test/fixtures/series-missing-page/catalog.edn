@@ -1,0 +1,19 @@
+{:catalog/id :fixture/series-missing-page
+ :catalog/note "Synthetic incomplete series group: rows claim 3 pages, only 2 listed."
+ :sources []
+ :series
+ [{:indicator "9.9.9" :series "EG_FIX3" :title "Fixture series gap" :time-period "2000:2001"
+   :page-number 1 :total-pages 3 :total-elements 2
+   :url "https://unstats.un.org/sdgapi/v1/sdg/Series/Data?seriesCode=EG_FIX3&timePeriod=2000&timePeriod=2001&page=1&pageSize=1000"
+   :path "pages/p1.json"
+   :sha256 "3268b314a8af4f26002d0e03d6ddbdf632452560eb2b1da93bf2df4f1866e693"
+   :bytes 155
+   :retrieved-at "2026-12-03T00:00:00Z"}
+  {:indicator "9.9.9" :series "EG_FIX3" :title "Fixture series gap" :time-period "2000:2001"
+   :page-number 2 :total-pages 3 :total-elements 2
+   :url "https://unstats.un.org/sdgapi/v1/sdg/Series/Data?seriesCode=EG_FIX3&timePeriod=2000&timePeriod=2001&page=2&pageSize=1000"
+   :path "pages/p2.json"
+   :sha256 "bb57781e8676e00f99e953d8ecb27dea2b9801c16d02fafb8c194730e4be1971"
+   :bytes 59
+   :retrieved-at "2026-12-03T00:00:00Z"}]
+ :snapshots []}

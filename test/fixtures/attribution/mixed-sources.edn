@@ -1,0 +1,7 @@
+{:fixture/id :attribution-mixed-sources
+ :fixture/note "Synthetic negative: first source record dated, second source record dateless. Sources: UN SDG Global Database (UNSD), UNSD M49."
+ :sources
+ [{:source "https://unstats.un.org/sdgapi"
+   :retrieved-at "2026-12-03"}
+  {:source "https://unstats.un.org/unsd/methodology/m49/overview/"
+   :retrieved-at nil}]}
