@@ -1,0 +1,6 @@
+{:fixture/id :attribution-unrelated-access-key
+ :fixture/note "Synthetic negative: retrieval is nil; the only date sits under unrelated :accessibility-review. Source: UN SDG Global Database (UNSD)."
+ :source "https://unstats.un.org/sdgapi"
+ :retrieved-at nil
+ :accessibility-review "2026-01-01"
+ :entries []}

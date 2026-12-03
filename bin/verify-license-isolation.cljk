@@ -60,19 +60,30 @@
 (def grant-hits (atom []))
 (def cwd (.cwd js/process))
 (def root-abs (.resolve path-mod cwd root))
-(def fixtures-dir (.join path-mod cwd "test" "fixtures"))
-;; Synthetic negative fixtures are the test oracle, not the shipped tree: a
-;; whole-tree scan skips test/fixtures, while a fixture-rooted run scans it.
-(def in-fixture-run? (str/starts-with? root-abs fixtures-dir))
+;; Explicitly skipped scan subtrees, relative to the invocation cwd:
+;; test/fixtures holds committed negative fixtures (the test oracle, not the
+;; shipped tree; a fixture-rooted run still scans its own root fully),
+;; test/.scratch is the harness runtime area (created and removed by the
+;; harness, verified absent afterwards). Repo admin paths .git and .datalad
+;; are skipped at the entry filter below. Every other hidden directory IS
+;; scanned (App QA #620/e12172).
+(def skip-subtrees ["test/fixtures" "test/.scratch"])
+(defn under-subtree? [p]
+  (let [resolved (.resolve path-mod cwd (str p))]
+    (boolean
+     (some (fn [base]
+             (let [abs-base (.join path-mod cwd base)]
+               (or (= resolved abs-base)
+                   (str/starts-with? resolved (str abs-base "/")))))
+           skip-subtrees))))
+(def in-fixture-run? (under-subtree? root-abs))
 (defn skip? [p]
   (and (not in-fixture-run?)
-       (str/starts-with? (.resolve path-mod cwd (str p)) fixtures-dir)))
-;; Dot-directories are skipped: runtime test scratch lives under test/.scratch/
-;; and is created and removed by the harness (verified absent afterwards).
+       (under-subtree? p)))
 (defn scan-grants [dir]
   (doseq [e (.readdirSync fs dir #js {:withFileTypes true})]
     (let [n (.-name e)]
-      (when-not (or (= n ".git") (= n ".datalad") (str/starts-with? n "."))
+      (when-not (or (= n ".git") (= n ".datalad"))
         (let [p (.join path-mod dir n)]
           (when-not (skip? p)
             (cond
@@ -101,7 +112,7 @@
 (defn scan-markers [dir]
   (doseq [e (.readdirSync fs dir #js {:withFileTypes true})]
     (let [n (.-name e)]
-      (when-not (or (= n ".git") (= n ".datalad") (str/starts-with? n "."))
+      (when-not (or (= n ".git") (= n ".datalad"))
         (let [p (.join path-mod dir n)]
           (cond
             (.isDirectory e) (when-not (skip? p) (scan-markers p))

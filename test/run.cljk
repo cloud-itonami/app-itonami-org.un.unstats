@@ -108,6 +108,21 @@
     (check "ZB18-R3-QA3" (str "receipt still points at the fetched bytes for " path)
            (and (= (.-bytes receipt) (:bytes old))
                 (= (.-cid receipt) (:cid old))))))
+;; Old bytes are the files as committed at the fixed PR base: the corrections
+;; ledger maps history, not a re-upload (App QA #620/e12172 §3).
+(def qa3-base "c5ac4064457a45260ae17146f80a95e121648bff")
+(doseq [{:keys [path old]} (:corrections/entries corrections)]
+  (let [res (.spawnSync cp "git" (clj->js ["show" (str qa3-base ":" path)])
+                        #js {:cwd repo-root})
+        ok? (= (.-status res) 0)
+        buf (when ok? (.-stdout res))
+        actual-sha (when buf
+                     (-> (.createHash (js/require "crypto") "sha256")
+                         (.update buf) (.digest "hex")))]
+    (check "ZB18-R3-QA3" (str "fixed base holds the fetched bytes for " path)
+           (and ok?
+                (= (.-length buf) (:bytes old))
+                (= actual-sha (:sha256 old))))))
 (check "ZB18-R3-NG02" "DIFF covers both SDG series with zero value drift"
        (and (= 2 (count (:sdg diff)))
             (every? #(and (= 0 (:area-codes-value-differ-count % 0))
@@ -161,10 +176,14 @@
            [(R "bin" "verify-attribution.cljk") (R "test" "fixtures" "attribution" "bad.edn")]
            repo-root false #"without source attribution")
 (doseq [[id desc fname why]
-        [["ZB18-R3-NG04" "rejects nil retrieval date" "nil-date.edn" #"no retrieval date value"]
+        [["ZB18-R3-NG04" "rejects nil retrieval date" "nil-date.edn" #"lacks a retrieval date"]
          ["ZB18-R3-NG04" "rejects empty retrieval date" "empty-date.edn" #"invalid retrieval date"]
          ["ZB18-R3-NG04" "rejects invalid retrieval date" "invalid-date.edn" #"invalid retrieval date"]
-         ["ZB18-R3-NG04" "rejects unrelated date" "unrelated-date.edn" #"no retrieval date value"]]]
+         ["ZB18-R3-NG04" "rejects unrelated date" "unrelated-date.edn" #"lacks a retrieval date"]
+         ["ZB18-R3-NG04" "rejects missing retrieval date" "missing-date.edn" #"lacks a retrieval date"]
+         ["ZB18-R3-NG04" "rejects wrong-type retrieval date" "wrong-type-date.edn" #"invalid retrieval date"]
+         ["ZB18-R3-NG04" "rejects mixed dated/dateless sources" "mixed-sources.edn" #"lacks a retrieval date"]
+         ["ZB18-R3-NG04" "rejects unrelated access key" "unrelated-access-key.edn" #"lacks a retrieval date"]]]
   (check-run id (str "verify-attribution " desc)
              [(R "bin" "verify-attribution.cljk") (R "test" "fixtures" "attribution" fname)]
              repo-root false why))
@@ -300,6 +319,28 @@
            [(R "bin" "verify-license-isolation.cljk")
             "test/fixtures/license/missing-dir" "pending.edn"]
            repo-root false #"quarantine directory")
+;; Hidden directories are scanned unless explicitly skipped (App QA #620/e12172):
+;; a synthetic LICENSE and an undeclared pending marker in a runtime hidden
+;; directory at the repo root must both fail, with cleanup in a finally.
+(def lic-hidden (R ".hidden-qa"))
+(when (.existsSync fs lic-hidden)
+  (.rmSync fs lic-hidden #js {:recursive true :force true}))
+(.mkdirSync fs lic-hidden #js {:recursive true})
+(.writeFileSync fs (.join path-mod lic-hidden "LICENSE")
+                "Fixture license grant in a hidden directory.\n")
+(try
+  (check-run "ZB18-R3-LIC" "license isolation rejects a hidden-directory LICENSE"
+             [(R "bin" "verify-license-isolation.cljk")] repo-root false #"license grant present")
+  (finally (.rmSync fs lic-hidden #js {:recursive true :force true})))
+(.mkdirSync fs lic-hidden #js {:recursive true})
+(.writeFileSync fs (.join path-mod lic-hidden "evil.md")
+                "Fixture file whose license is pending rights-holder decision but undeclared.\n")
+(try
+  (check-run "ZB18-R3-LIC" "license isolation rejects an undeclared hidden marker"
+             [(R "bin" "verify-license-isolation.cljk")] repo-root false #"quarantine")
+  (finally (.rmSync fs lic-hidden #js {:recursive true :force true})))
+(check "ZB18-R3-LIC" "hidden-directory scratch is cleaned up"
+       (not (.existsSync fs lic-hidden)))
 
 (println (str "checks passed: " @passes ", failed: " (count @failures)))
 (when-not (empty? @failures)

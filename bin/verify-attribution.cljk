@@ -4,8 +4,12 @@
 ;; are unconfirmed (Legal #246/e10536); this check proves the recorded source
 ;; (UN SDG Global Database / UNSD M49, fetch URL and retrieval date)
 ;; propagates into derived datoms instead of living only in README.
-;; Retrieval dates are validated structurally (App QA #620): the value must
-;; sit under a retrieval/access key and be a real calendar date.
+;; Retrieval dates are validated per source record (App QA #620/e12172): a
+;; map is a source record when it carries a source key (:source, :source-url,
+;; :source-domain, :urls); each such record must hold a valid retrieval date
+;; under a retrieval key (:retrieved-at, :retrieved, :accessed) in the same
+;; map or in a directly nested map. Values must be date strings (or lists of
+;; them) with real calendar dates. Unrelated keys never count.
 ;; File reads only, no network.
 ;; Usage: nbb bin/verify-attribution.cljk [path ...] (default: derived)
 (ns verify-attribution
@@ -23,38 +27,76 @@
 (def roots (if (empty? cli-paths) ["derived"] cli-paths))
 
 (def source-re #"UNdata|unstats\.un\.org|unsd/methodology|sdgapi")
-;; Retrieval-date keys (App QA #620): a date value only counts when it sits
-;; under a retrieval/access key. Prose dates elsewhere are ignored.
-(def date-key-re #"(?i)retriev|access")
+(def source-names #{"source" "source-url" "source-domain" "urls"})
+(def retrieval-names #{"retrieved-at" "retrieved" "accessed"})
+(defn key-name [k]
+  (cond (keyword? k) (name k) (string? k) k :else nil))
 (def date-val-re #"^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})Z?)?$")
 (defn leap-year? [y]
   (or (zero? (mod y 400))
       (and (zero? (mod y 4)) (not (zero? (mod y 100))))))
 (defn valid-date? [s]
-  (when (string? s)
-    (when-let [[_ ys mos ds hs mis ss] (re-matches date-val-re s)]
-      (let [y (js/parseInt ys 10) mo (js/parseInt mos 10) d (js/parseInt ds 10)
-            dim [31 (if (leap-year? y) 29 28) 31 30 31 30 31 31 30 31 30 31]]
-        (and (<= 1900 y 2100) (<= 1 mo 12) (<= 1 d (nth dim (dec mo)))
-             (or (nil? hs)
-                 (let [h (js/parseInt hs 10) mi (js/parseInt mis 10)
-                       sec (js/parseInt ss 10)]
-                   (and (<= 0 h 23) (<= 0 mi 59) (<= 0 sec 59)))))))))
-;; Collect string leaves that sit in a retrieval-date context.
-(defn collect-dates [node date-ctx? acc]
+  (and (string? s)
+       (boolean
+        (when-let [[_ ys mos ds hs mis ss] (re-matches date-val-re s)]
+          (let [y (js/parseInt ys 10) mo (js/parseInt mos 10) d (js/parseInt ds 10)
+                dim [31 (if (leap-year? y) 29 28) 31 30 31 30 31 31 30 31 30 31]]
+            (and (<= 1900 y 2100) (<= 1 mo 12) (<= 1 d (nth dim (dec mo)))
+                 (or (nil? hs)
+                     (let [h (js/parseInt hs 10) mi (js/parseInt mis 10)
+                           sec (js/parseInt ss 10)]
+                       (and (<= 0 h 23) (<= 0 mi 59) (<= 0 sec 59))))))))))
+(defn source-value? [v]
+  (or (and (string? v) (boolean (re-find source-re v)))
+      (and (or (sequential? v) (set? v))
+           (seq v)
+           (every? #(and (string? %) (boolean (re-find source-re %))) v))))
+(defn source-entries [m]
+  (filterv #(source-names (key-name %)) (keys m)))
+(defn retrieval-entries [m]
+  (filterv #(retrieval-names (key-name %)) (keys m)))
+(defn record-id [m]
+  (let [s (pr-str (select-keys m (source-entries m)))]
+    (subs s 0 (min 80 (count s)))))
+;; All maps in the tree, top-down.
+(defn all-maps [node acc]
   (cond
-    (map? node) (doseq [[k v] node]
-                  (collect-dates v
-                                 (boolean
-                                  (or date-ctx?
-                                      (and (or (keyword? k) (string? k))
-                                           (re-find date-key-re
-                                                    (if (keyword? k) (name k) k)))))
-                                 acc))
-    (sequential? node) (doseq [x node] (collect-dates x date-ctx? acc))
-    (set? node) (doseq [x node] (collect-dates x date-ctx? acc))
-    (and date-ctx? (string? node)) (swap! acc conj node))
+    (map? node) (do (swap! acc conj node)
+                    (doseq [[_ v] node] (all-maps v acc)))
+    (or (sequential? node) (set? node)) (doseq [x node] (all-maps x acc)))
   acc)
+;; Retrieval values of one record: same map plus directly nested maps.
+(defn record-dates [m]
+  (let [own (map #(get m %) (retrieval-entries m))
+        nested (mapcat (fn [cm] (map #(get cm %) (retrieval-entries cm)))
+                       (filterv map? (vals m)))]
+    (concat own nested)))
+(defn flat-dates [vs]
+  (mapcat #(if (or (sequential? %) (set? %)) (seq %) [%]) vs))
+(defn record-status [m]
+  ;; :ok, :missing, or {:invalid [values]}.
+  (let [vs (vec (flat-dates (record-dates m)))]
+    (cond
+      (empty? (remove nil? vs)) :missing
+      (every? valid-date? vs) :ok
+      :else {:invalid (vec (remove valid-date? vs))})))
+(defn date-status [text]
+  ;; :ok, :no-record, {:missing [ids]}, or {:invalid [[id values]]}.
+  (let [parsed (try (reader/read-string text) (catch js/Error _ nil))]
+    (if (not (map? parsed))
+      :no-record
+      (let [records (filterv #(seq (source-entries %))
+                             @(all-maps parsed (atom [])))]
+        (cond
+          (empty? records) :no-record
+          :else (let [bad-missing (filterv #(= :missing (record-status %)) records)
+                      bad-invalid (filterv #(map? (record-status %)) records)]
+                  (cond
+                    (and (empty? bad-missing) (empty? bad-invalid)) :ok
+                    (seq bad-missing) {:missing (mapv record-id bad-missing)}
+                    :else {:invalid (mapv (fn [m] [(record-id m)
+                                                  (:invalid (record-status m))])
+                                          bad-invalid)})))))))
 
 (defn walk-edn [root acc]
   (doseq [e (.readdirSync fs root #js {:withFileTypes true})]
@@ -75,29 +117,22 @@
 (when (empty? files)
   (fail "no .edn files found"))
 
-(defn date-status [text]
-  ;; :ok, :no-value, or {:invalid [values]}.
-  (let [parsed (try (reader/read-string text) (catch js/Error _ nil))]
-    (if (nil? parsed)
-      :no-value
-      (let [found @(collect-dates parsed false (atom []))]
-        (cond
-          (empty? found) :no-value
-          (every? valid-date? found) :ok
-          :else {:invalid (vec (remove valid-date? found))})))))
 (def offenders
   (reduce (fn [v f]
             (let [text (.toString (.readFileSync fs f))
                   has-source (boolean (re-find source-re text))
-                  dst (if has-source (date-status text) :no-source)
+                  dst (if has-source (date-status text) :no-record)
                   ok? (and has-source (= dst :ok))]
               (println (str (if ok? "ok   " "MISS ")
                             f
                             (when-not has-source " (no source marker)")
-                            (when (= dst :no-value) " (no retrieval date value)")
-                            (when (map? dst)
-                              (str " (invalid retrieval date: "
-                                   (str/join ", " (:invalid dst)) ")"))))
+                            (when (= dst :no-record) " (no structured source record)")
+                            (when (and (map? dst) (:missing dst))
+                              (str " (source record lacks a retrieval date: "
+                                   (str/join "; " (:missing dst)) ")"))
+                            (when (and (map? dst) (:invalid dst))
+                              (str " (source record has an invalid retrieval date: "
+                                   (str/join "; " (mapcat second (:invalid dst))) ")"))))
               (if ok? v (conj v f))))
           [] (sort files)))
 
