@@ -1,0 +1,3 @@
+{:fixture/id :attribution-bad
+ :fixture/note "Synthetic unattributed file: no source marker, no date."
+ :entries []}

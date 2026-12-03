@@ -1,0 +1,118 @@
+#!/usr/bin/env nbb
+;; AWAI-3618 (ZB18-R3 licence-pending isolation; cf. ZB18-R1-NG02; Legal #246):
+;; files whose license awaits the rights-holder decision (item #121) must stay
+;; visibly quarantined: every such file is declared, every declared file still
+;; exists, and no LICENSE/COPYING grant may appear until the rights-holder
+;; decides. New repo-made parts (bin/verify-*.cljk, test/) share the pending
+;; status by the README convention and are declared below; the marker scan
+;; backstops the list. File reads only, no network.
+;; Usage: nbb bin/verify-license-isolation.cljk [root [pending-edn]]
+;;   root defaults to ".". pending-edn optionally overrides the declared set
+;;   with an EDN vector of root-relative paths (used by test fixtures).
+(ns verify-license-isolation
+  (:require [cljs.reader :as reader]
+            [clojure.string :as str]))
+
+(def fs (js/require "fs"))
+(def path-mod (js/require "path"))
+(defn fail [msg]
+  (binding [*print-fn* *print-err-fn*]
+    (println (str "FAIL: " msg)))
+  (throw (js/Error. msg)))
+
+(def cli-args (vec *command-line-args*))
+(def root (get cli-args 0 "."))
+(def pending-edn-path (get cli-args 1 nil))
+
+;; Repo-made parts whose license is pending the rights-holder decision, per
+;; README.md ("license は権利者の決定待ち"; README itself declares the
+;; decision and therefore belongs to the quarantine). Entries ending in "/"
+;; cover a whole subtree. Update this list when README declares more.
+(def repo-declared-pending
+  ["README.md"
+   "bin/verify-m49-crosswalk-pin.cljk"
+   "bin/verify-sdg-gap-list.cljk"
+   "bin/verify-attribution.cljk"
+   "bin/verify-license-isolation.cljk"
+   "bin/verify-series-addition.cljk"
+   "derived/sdg-aggregates-without-iso3.edn"
+   "test/"])
+
+(def declared
+  (if pending-edn-path
+    (let [p (.join path-mod root pending-edn-path)]
+      (when-not (.existsSync fs p)
+        (fail (str "missing pending list " p)))
+      (vec (reader/read-string (.toString (.readFileSync fs p)))))
+    repo-declared-pending))
+
+(def marker-re #"pending rights-holder decision|権利者の決定待ち")
+
+(defn prefix-entry? [e] (.endsWith e "/"))
+(defn covered? [decl rel]
+  (some #(if (prefix-entry? %) (str/starts-with? rel %) (= rel %)) decl))
+
+(when-not (.existsSync fs root)
+  (fail (str "missing root " root)))
+
+;; 1. No license grant may appear while the decision is pending (item #121).
+(def grant-hits (atom []))
+(def cwd (.cwd js/process))
+(def root-abs (.resolve path-mod cwd root))
+(def fixtures-dir (.join path-mod cwd "test" "fixtures"))
+;; Synthetic negative fixtures are the test oracle, not the shipped tree: a
+;; whole-tree scan skips test/fixtures, while a fixture-rooted run scans it.
+(def in-fixture-run? (str/starts-with? root-abs fixtures-dir))
+(defn skip? [p]
+  (and (not in-fixture-run?)
+       (str/starts-with? (.resolve path-mod cwd (str p)) fixtures-dir)))
+(defn scan-grants [dir]
+  (doseq [e (.readdirSync fs dir #js {:withFileTypes true})]
+    (let [n (.-name e)]
+      (when-not (or (= n ".git") (= n ".datalad"))
+        (let [p (.join path-mod dir n)]
+          (when-not (skip? p)
+            (cond
+              (.isDirectory e) (scan-grants p)
+              (and (.isFile e) (boolean (re-find #"^(LICENSE|LICENCE|COPYING)" n)))
+              (swap! grant-hits conj p))))))))
+(scan-grants root)
+(when-not (empty? @grant-hits)
+  (fail (str "license grant present while rights-holder decision pending (item #121): "
+             (str/join ", " (sort @grant-hits)))))
+
+;; 2. Every declared pending file must still exist (deletion needs Legal eyes).
+(doseq [e declared]
+  (when-not (prefix-entry? e)
+    (when-not (.existsSync fs (.join path-mod root e))
+      (fail (str "declared pending file missing: " e)))))
+
+;; 3. Every pending-marked text file must be in the declared set.
+(def undeclared (atom []))
+(defn scan-markers [dir]
+  (doseq [e (.readdirSync fs dir #js {:withFileTypes true})]
+    (let [n (.-name e)]
+      (when-not (or (= n ".git") (= n ".datalad"))
+        (let [p (.join path-mod dir n)]
+          (cond
+            (.isDirectory e) (when-not (skip? p) (scan-markers p))
+            (and (.isFile e) (boolean (re-find #"\.(cljk|edn|md)$" n)))
+            (let [rel (.relative path-mod root p)
+                  text (try (.toString (.readFileSync fs p))
+                            (catch js/Error _ nil))]
+              (when (and text (re-find marker-re text) (not (covered? declared rel)))
+                (swap! undeclared conj rel)))))))))
+(scan-markers root)
+(when-not (empty? @undeclared)
+  (fail (str "pending-marked files outside the declared quarantine: "
+             (str/join ", " (sort @undeclared)))))
+
+;; 4. The pending decision must stay documented in README.
+(let [readme (.join path-mod root "README.md")]
+  (when (and (nil? pending-edn-path) (.existsSync fs readme))
+    (let [text (.toString (.readFileSync fs readme))]
+      (when-not (re-find marker-re text)
+        (fail "README.md no longer documents the pending rights-holder decision")))))
+
+(println (str "declared pending entries: " (count declared)
+              ", license grants: 0, undeclared marked files: 0"))

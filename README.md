@@ -1,6 +1,6 @@
 # org.un.unstats
 
-`unstats.un.org` の UN SDG API から取得した、世界のSDG 7エネルギー指標 snapshot を保全する DataLad dataset です。地域識別子は国連 M49 (`geoAreaCode`) を原典どおり保存します。統合 datom は `etzhayyim/global-energy-datoms` が生成します。
+`unstats.un.org` の UN SDG API から取得した、世界のSDG 7エネルギー指標 snapshot を保全する DataLad dataset です。地域識別子は国連 M49 (`geoAreaCode`) を原典どおり保存します。統合 datom は `cloud-itonami/app-itonami-global-energy-datoms` が生成します。
 
 この dataset は、電力アクセス（SDG 7.1.1）と最終消費に占める再生可能エネルギー比率（SDG 7.2.1）を保持します。都市部・農村部の内訳を含む7.1.1について、統合層は国全体を表す `ALLAREA` のみを投影します。
 
@@ -34,6 +34,10 @@
 `derived/m49-iso3.edn` に ISO3 対応がないまま観測に現れる SDG 地域（M49 地域集計と `412` Kosovo）を `derived/sdg-aggregates-without-iso3.edn` に列挙します（42行、各行は M49 code・名称・出現 file と件数）。自作の一覧のみで、第三者の分類文は転載しません。地域集計に ISO3 を推測で付けることはしません。`nbb bin/verify-sdg-gap-list.cljk`（file 読みのみ、network なし）が `raw/sdg/`・`raw/sdg/2026-11-21/`・`raw/sdg-series/` の30観測 file と crosswalk から再計算し、不一致・未列挙・ISO3 を得た行があると落とします。残余が空（未列挙ゼロ）であることが pass 条件です。出どころは UN SDG API v1（`raw/source-catalog.edn` の `:series`・`:snapshots` に URL と取得日を記録）。AWAI-3805（M49 pin）に mapping の安定性を依存します。
 
 この repo で作った部分（`bin/verify-sdg-gap-list.cljk`、`derived/sdg-aggregates-without-iso3.edn`）の license は権利者の決定待ち。`raw/`・`derived/` の原典 data は各出典の条件のまま。
+
+## 負の対照 harness（ZB18-R3、AWAI-3618）
+
+`nbb test/run.cljk`（repo root から、file 読みと local verifier 実行のみ、network なし）が既存 3 本の verifier に加え、hash drift 時の dated set + `DIFF.edn` 強制（NG02）、dated set 無断利用防止（NG03）、`derived/*.edn` への UNdata 出典伝播（NG04、`bin/verify-attribution.cljk`）、国名入替検査（NG05）、下流ポインタ pin と正名（BR01、`raw/source-catalog.edn` の `:consumers`）、set-level pin 表明（DR01）、series 追加手順（SG01、`bin/verify-series-addition.cljk`）、license-pending 隔離（`bin/verify-license-isolation.cljk`）を検証します。fixture は `test/fixtures/` の synthetic data のみです。LICENSE は権利者決定（item #121）まで追加しません。
 
 ## Sources
 

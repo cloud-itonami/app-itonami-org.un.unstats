@@ -1,0 +1,58 @@
+#!/usr/bin/env nbb
+;; AWAI-3618 (ZB18-R3-NG04): every file under derived/ must carry UNdata/UNSD
+;; attribution (a source marker plus an access/retrieval date). UNdata terms
+;; require redistribution with citation; this check proves the citation
+;; propagates into derived datoms instead of living only in README.
+;; File reads only, no network.
+;; Usage: nbb bin/verify-attribution.cljk [path ...] (default: derived)
+(ns verify-attribution
+  (:require [clojure.string :as str]))
+
+(def fs (js/require "fs"))
+(def path-mod (js/require "path"))
+(defn fail [msg]
+  (binding [*print-fn* *print-err-fn*]
+    (println (str "FAIL: " msg)))
+  (throw (js/Error. msg)))
+
+(def cli-paths (vec *command-line-args*))
+(def roots (if (empty? cli-paths) ["derived"] cli-paths))
+
+(def source-re #"UNdata|unstats\.un\.org|unsd/methodology|sdgapi")
+(def date-re #"retrieved-at|accessed|20\d\d-\d\d-\d\d")
+
+(defn walk-edn [root acc]
+  (doseq [e (.readdirSync fs root #js {:withFileTypes true})]
+    (let [p (.join path-mod root (.-name e))]
+      (cond
+        (.isDirectory e) (walk-edn p acc)
+        (and (.isFile e) (.endsWith (.-name e) ".edn")) (swap! acc conj p))))
+  acc)
+
+(def files
+  (reduce (fn [v r]
+            (cond
+              (not (.existsSync fs r)) (fail (str "missing path " r))
+              (.endsWith r ".edn") (conj v r)
+              :else (into v @(walk-edn r (atom [])))))
+          [] roots))
+
+(when (empty? files)
+  (fail "no .edn files found"))
+
+(def offenders
+  (reduce (fn [v f]
+            (let [text (.toString (.readFileSync fs f))
+                  has-source (boolean (re-find source-re text))
+                  has-date (boolean (re-find date-re text))]
+              (println (str (if (and has-source has-date) "ok   " "MISS ")
+                            f
+                            (when-not has-source " (no UNdata/UNSD source marker)")
+                            (when-not has-date " (no access/retrieval date)")))
+              (if (and has-source has-date) v (conj v f))))
+          [] (sort files)))
+
+(when-not (empty? offenders)
+  (fail (str "derived files without UNdata attribution: " (str/join ", " offenders))))
+
+(println (str "attributed files: " (count files)))

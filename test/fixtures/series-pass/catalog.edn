@@ -1,0 +1,19 @@
+{:catalog/id :fixture/series-pass
+ :catalog/note "Synthetic complete series group. Never real data; no network."
+ :sources []
+ :series
+ [{:indicator "9.9.9" :series "EG_FIX2" :title "Fixture series two pages" :time-period "2000:2001"
+   :page-number 1 :total-pages 2 :total-elements 3
+   :url "https://unstats.un.org/sdgapi/v1/sdg/Series/Data?seriesCode=EG_FIX2&timePeriod=2000&timePeriod=2001&page=1&pageSize=1000"
+   :path "pages/p1.json"
+   :sha256 "6d4b5bc1ac1fe6066214b37661f5e07f2852d3944cd354acb8583083c6f168e0"
+   :bytes 155
+   :retrieved-at "2026-12-03T00:00:00Z"}
+  {:indicator "9.9.9" :series "EG_FIX2" :title "Fixture series two pages" :time-period "2000:2001"
+   :page-number 2 :total-pages 2 :total-elements 3
+   :url "https://unstats.un.org/sdgapi/v1/sdg/Series/Data?seriesCode=EG_FIX2&timePeriod=2000&timePeriod=2001&page=2&pageSize=1000"
+   :path "pages/p2.json"
+   :sha256 "3dc721a16e25a8ee46fdd4f22d2f1747a5b2ceab407638e72494191a56280033"
+   :bytes 110
+   :retrieved-at "2026-12-03T00:00:00Z"}]
+ :snapshots []}

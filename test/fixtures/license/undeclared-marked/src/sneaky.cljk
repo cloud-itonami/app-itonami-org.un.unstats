@@ -1,0 +1,4 @@
+#!/usr/bin/env nbb
+;; Fixture: this file claims license is pending rights-holder decision
+;; but nobody declared it in pending.edn.
+(ns fixture-sneaky)

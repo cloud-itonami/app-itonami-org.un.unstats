@@ -1,0 +1,6 @@
+{:crosswalk/id :fixture-crosswalk
+ :crosswalk/note "Synthetic dated copy with TRANSPOSED names (001 <-> 002). Code sets and ISO3 match pinned, so the set-level pin passes while names-aware must fail."
+ :crosswalk/retrieved-at "2026-12-04"
+ :crosswalk/entries
+ [{:geo/m49 "001" :country/iso3 "FIX" :country/name "Demoland Beta"}
+  {:geo/m49 "002" :country/iso3 "DEM" :country/name "Fixtureland Alpha"}]}

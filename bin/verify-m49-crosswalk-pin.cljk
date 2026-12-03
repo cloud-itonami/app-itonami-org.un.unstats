@@ -1,5 +1,7 @@
 #!/usr/bin/env nbb
 ;; AWAI-3805: pin the committed M49-to-ISO3 crosswalk.
+;; Set-level pin (M49 code sets + ISO3 mapping), never bytes: the byte
+;; comparison below is informational only because :retrieved-at always differs.
 ;; Fails when the entry count drifts (e.g. an M49 revision silently
 ;; changes the mapping), when the M49/ISO3 code relation against the
 ;; dated 2026-11-21 copy drifts, or when the file layout drifts from
