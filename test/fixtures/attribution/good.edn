@@ -1,4 +1,4 @@
 {:fixture/id :attribution-good
- :fixture/note "Synthetic attributed file. Source: UNdata / UNSD (https://unstats.un.org/sdgapi, accessed 2026-12-03)."
+ :fixture/note "Synthetic attributed file. Source: UN SDG Global Database (UNSD) (https://unstats.un.org/sdgapi, retrieved 2026-12-03). Terms of use unconfirmed."
  :retrieved-at "2026-12-03"
  :entries []}

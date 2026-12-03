@@ -2,7 +2,7 @@
 ;; AWAI-3618 (ZB18-R3 negative controls): regression harness for the unstats
 ;; dataset. Runs the three committed verifiers (NG01) plus executable checks
 ;; for hash drift with DIFF.edn (NG02), dated-set authorization (NG03),
-;; UNdata attribution in derived/*.edn (NG04), country-name swap (NG05),
+;; source attribution in derived/*.edn (NG04), country-name swap (NG05),
 ;; downstream pointer pin with qualified repo name (BR01), set-level pin
 ;; semantics (DR01), series addition (SG01), and licence-pending isolation.
 ;; Synthetic fixtures live under test/fixtures/; no network, file reads and
@@ -121,7 +121,7 @@
   (when-not (empty? extra)
     (println (str "---- dated-copy users outside allowlist: " (vec extra)))))
 
-;; ---- NG04: UNdata attribution propagates into every derived/*.edn.
+;; ---- NG04: source attribution propagates into every derived/*.edn.
 (check-run "ZB18-R3-NG04" "verify-attribution passes on derived/"
            [(R "bin" "verify-attribution.cljk") (R "derived")] repo-root true)
 (check-run "ZB18-R3-NG04" "verify-attribution passes on synthetic attributed file"
@@ -129,7 +129,7 @@
            repo-root true)
 (check-run "ZB18-R3-NG04" "verify-attribution rejects synthetic unattributed file"
            [(R "bin" "verify-attribution.cljk") (R "test" "fixtures" "attribution" "bad.edn")]
-           repo-root false #"without UNdata attribution")
+           repo-root false #"without source attribution")
 
 ;; ---- NG05: a country-name swap is caught by the names-aware check.
 (defn name-diff [live dated]

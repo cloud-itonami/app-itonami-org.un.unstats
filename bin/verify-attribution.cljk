@@ -1,7 +1,8 @@
 #!/usr/bin/env nbb
-;; AWAI-3618 (ZB18-R3-NG04): every file under derived/ must carry UNdata/UNSD
-;; attribution (a source marker plus an access/retrieval date). UNdata terms
-;; require redistribution with citation; this check proves the citation
+;; AWAI-3618 (ZB18-R3-NG04): every file under derived/ must carry source
+;; attribution (a source marker plus an access/retrieval date). Terms of use
+;; are unconfirmed (Legal #246/e10536); this check proves the recorded source
+;; (UN SDG Global Database / UNSD M49, fetch URL and retrieval date)
 ;; propagates into derived datoms instead of living only in README.
 ;; File reads only, no network.
 ;; Usage: nbb bin/verify-attribution.cljk [path ...] (default: derived)
@@ -47,12 +48,12 @@
                   has-date (boolean (re-find date-re text))]
               (println (str (if (and has-source has-date) "ok   " "MISS ")
                             f
-                            (when-not has-source " (no UNdata/UNSD source marker)")
+                            (when-not has-source " (no source marker)")
                             (when-not has-date " (no access/retrieval date)")))
               (if (and has-source has-date) v (conj v f))))
           [] (sort files)))
 
 (when-not (empty? offenders)
-  (fail (str "derived files without UNdata attribution: " (str/join ", " offenders))))
+  (fail (str "derived files without source attribution: " (str/join ", " offenders))))
 
 (println (str "attributed files: " (count files)))
