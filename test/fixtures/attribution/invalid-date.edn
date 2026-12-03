@@ -1,0 +1,5 @@
+{:fixture/id :attribution-invalid-date
+ :fixture/note "Synthetic negative: month 13 and day 45 are not a real calendar date. Source: UN SDG Global Database (UNSD) (https://unstats.un.org/sdgapi)."
+ :source "https://unstats.un.org/sdgapi"
+ :retrieved-at "2026-13-45"
+ :entries []}

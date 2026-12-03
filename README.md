@@ -15,7 +15,7 @@
 
 ## 2026-11-21 snapshot（`:snapshots`）
 
-2026-11-21 の drift 報告で M49 overview page が pinned hash と一致しなくなったため、同ページと2系列の2022年応答を新しい dated set として保全します。既存ファイルは一切上書きしません。energy projection が読む pinned revision（2026-07-10）はそのまま残し、新 set へ移るかは owner が決めます。
+2026-11-21 の drift 報告で M49 overview page が pinned hash と一致しなくなったため、同ページと2系列の2022年応答を新しい dated set として保全します。既存ファイルは一切上書きしません。pinned 2026-07-10 set はそのまま残し、新 set へ移るかは owner が決めます（切替は行いません）。固定 consumer（`cloud-itonami/app-itonami-global-energy-datoms@f964d667`）は引数なし既定で `2026-11-21` を選択しますが、実際の稼働引数は未確認です。
 
 * `raw/m49/2026-11-21/overview-en.html`: catalogued `:url` の再取得（1 request、redirect なし）。新 sha256 は `:snapshots` に記録。旧ページとの差分は表記の1列のみで、M49 `520` の国名が `Nauru` → `Naoero` に変わっています（各言語の翻訳表も同変更）。
 * `raw/sdg/2026-11-21/`: 2系列の2022年を `pageSize=1000` で再取得。各1ページ（`EG_ACS_ELEC` 753件、`EG_FEC_RNEW` 271件、件数は旧 snapshot と一致）。値の改訂はありません。旧 snapshot との差分は `520` の `geoAreaName` のみで、応答 metadata の `dimensions` に `Reporting Type` の `Regional` code が増えています。

@@ -1,3 +1,0 @@
-#!/usr/bin/env nbb
-(ns fixture-ok)
-(println "ok")

@@ -78,6 +78,36 @@
               (.existsSync fs (R (:path (:new cw))))))
   (check "ZB18-R3-NG02" "DIFF crosswalk entry counts match the catalogued crosswalks"
          (and (= 248 (:entries (:old cw))) (= 248 (:entries (:new cw))))))
+;; ---- QA #620-3: corrected bytes are recorded beside (never over) the
+;; fetched-bytes history. Receipts keep pointing at the old bytes; no
+;; uncommitted bytes are mapped to existing CIDs and nothing was re-uploaded.
+(def corrections (read-edn (R "storage" "byte-corrections.edn")))
+(def manifest-by-path
+  (into {} (map (juxt :path identity)
+                (vec (:files (read-edn (R "storage" "cid-manifest.edn")))))))
+(check "ZB18-R3-QA3" "corrections file records exactly the two drifted files"
+       (= #{"derived/2026-11-21/DIFF.edn" "raw/source-catalog.edn"}
+          (set (map :path (:corrections/entries corrections)))))
+(doseq [{:keys [path old new]} (:corrections/entries corrections)]
+  (let [row (get manifest-by-path path)
+        buf (.readFileSync fs (R path))
+        actual-bytes (.-length buf)
+        actual-sha (-> (.createHash (js/require "crypto") "sha256")
+                         (.update buf) (.digest "hex"))]
+    (check "ZB18-R3-QA3" (str "manifest keeps the fetched-bytes history for " path)
+           (= (select-keys row [:bytes :sha256 :cid]) old))
+    (check "ZB18-R3-QA3" (str "working file matches the recorded correction for " path)
+           (and (= actual-bytes (:bytes new)) (= actual-sha (:sha256 new))))
+    (check "ZB18-R3-QA3" (str "correction differs from history for " path)
+           (or (not= (:bytes old) (:bytes new))
+               (not= (:sha256 old) (:sha256 new)))))
+  (let [receipt (js/JSON.parse
+                 (.toString
+                  (.readFileSync fs (R "storage" "yataverse-receipts"
+                                       (str (str/replace path "/" "--") ".json")))))]
+    (check "ZB18-R3-QA3" (str "receipt still points at the fetched bytes for " path)
+           (and (= (.-bytes receipt) (:bytes old))
+                (= (.-cid receipt) (:cid old))))))
 (check "ZB18-R3-NG02" "DIFF covers both SDG series with zero value drift"
        (and (= 2 (count (:sdg diff)))
             (every? #(and (= 0 (:area-codes-value-differ-count % 0))
@@ -130,6 +160,14 @@
 (check-run "ZB18-R3-NG04" "verify-attribution rejects synthetic unattributed file"
            [(R "bin" "verify-attribution.cljk") (R "test" "fixtures" "attribution" "bad.edn")]
            repo-root false #"without source attribution")
+(doseq [[id desc fname why]
+        [["ZB18-R3-NG04" "rejects nil retrieval date" "nil-date.edn" #"no retrieval date value"]
+         ["ZB18-R3-NG04" "rejects empty retrieval date" "empty-date.edn" #"invalid retrieval date"]
+         ["ZB18-R3-NG04" "rejects invalid retrieval date" "invalid-date.edn" #"invalid retrieval date"]
+         ["ZB18-R3-NG04" "rejects unrelated date" "unrelated-date.edn" #"no retrieval date value"]]]
+  (check-run id (str "verify-attribution " desc)
+             [(R "bin" "verify-attribution.cljk") (R "test" "fixtures" "attribution" fname)]
+             repo-root false why))
 
 ;; ---- NG05: a country-name swap is caught by the names-aware check.
 (defn name-diff [live dated]
@@ -187,6 +225,15 @@
                     (swap! hits conj (.relative path-mod repo-root p))))))))
         (recur)))
     @hits))
+;; ---- QA #620-4: no-arg default (2026-11-21) vs unverified production args.
+(check "ZB18-R3-QA4" "catalog :reads states the default and the unverified production args"
+       (let [reads (:reads (first consumers))]
+         (and (str/includes? (str reads) "2026-11-21")
+              (str/includes? (str reads) "unverified"))))
+(check "ZB18-R3-QA4" "README dated-set section states the unverified production args"
+       (let [text (.toString (.readFileSync fs (R "README.md")))]
+         (and (str/includes? text "引数なし既定で `2026-11-21`")
+              (str/includes? text "実際の稼働引数は未確認"))))
 (check "ZB18-R3-BR01" "stale pre-move consumer name is gone from README/catalog/derived/bin"
        (let [needle "etzhayyim/global-energy-datoms"
              hits (concat (stale-hits (R "raw") #"\.(edn|json|html)$" needle)
@@ -224,20 +271,23 @@
            [(R "bin" "verify-license-isolation.cljk")
             "test/fixtures/license/clean" "pending.edn"]
            repo-root true)
-;; The LICENSE-grant negative is generated at runtime into disposable
-;; worktree-local scratch and removed right after: no LICENSE is committed.
-(def lic-present-license
-  (R "test" "fixtures" "license" "license-present" "LICENSE"))
-(.writeFileSync fs lic-present-license
-                (str "Fixture license grant. Must never appear while"
-                     " the rights-holder decision is pending.\n"))
-(check-run "ZB18-R3-LIC" "license isolation rejects a LICENSE grant fixture"
-           [(R "bin" "verify-license-isolation.cljk")
-            "test/fixtures/license/license-present" "pending.edn"]
-           repo-root false #"license grant present")
-(.unlinkSync fs lic-present-license)
+;; The LICENSE-grant negative runs in a dedicated scratch area created at
+;; runtime and removed in a finally: no LICENSE is committed, and a failed
+;; run cannot leave the grant behind.
+(def lic-scratch (R "test" ".scratch" "license-present"))
+(when (.existsSync fs lic-scratch)
+  (.rmSync fs lic-scratch #js {:recursive true :force true}))
+(.mkdirSync fs lic-scratch #js {:recursive true})
+(.writeFileSync fs (.join path-mod lic-scratch "pending.edn") "[]")
+(.writeFileSync fs (.join path-mod lic-scratch "LICENSE")
+                "Fixture license grant. Must never appear while the rights-holder decision is pending.\n")
+(try
+  (check-run "ZB18-R3-LIC" "license isolation rejects a LICENSE grant in dedicated scratch"
+             [(R "bin" "verify-license-isolation.cljk") lic-scratch "pending.edn"]
+             repo-root false #"license grant present")
+  (finally (.rmSync fs lic-scratch #js {:recursive true :force true})))
 (check "ZB18-R3-LIC" "generated LICENSE scratch is cleaned up"
-       (not (.existsSync fs lic-present-license)))
+       (not (.existsSync fs lic-scratch)))
 (check-run "ZB18-R3-LIC" "license isolation rejects an undeclared marked fixture"
            [(R "bin" "verify-license-isolation.cljk")
             "test/fixtures/license/undeclared-marked" "pending.edn"]
@@ -246,6 +296,10 @@
            [(R "bin" "verify-license-isolation.cljk")
             "test/fixtures/license/missing-declared" "pending.edn"]
            repo-root false #"missing")
+(check-run "ZB18-R3-LIC" "license isolation rejects a missing quarantine directory"
+           [(R "bin" "verify-license-isolation.cljk")
+            "test/fixtures/license/missing-dir" "pending.edn"]
+           repo-root false #"quarantine directory")
 
 (println (str "checks passed: " @passes ", failed: " (count @failures)))
 (when-not (empty? @failures)

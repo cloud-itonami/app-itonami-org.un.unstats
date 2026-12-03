@@ -1,0 +1,5 @@
+{:fixture/id :attribution-unrelated-date
+ :fixture/note "Synthetic negative: the only date sits under an unrelated key, not a retrieval key. Source: UN SDG Global Database (UNSD) (https://unstats.un.org/sdgapi)."
+ :source "https://unstats.un.org/sdgapi"
+ :built "2026-12-03"
+ :entries []}

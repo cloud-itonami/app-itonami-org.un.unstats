@@ -4,10 +4,13 @@
 ;; are unconfirmed (Legal #246/e10536); this check proves the recorded source
 ;; (UN SDG Global Database / UNSD M49, fetch URL and retrieval date)
 ;; propagates into derived datoms instead of living only in README.
+;; Retrieval dates are validated structurally (App QA #620): the value must
+;; sit under a retrieval/access key and be a real calendar date.
 ;; File reads only, no network.
 ;; Usage: nbb bin/verify-attribution.cljk [path ...] (default: derived)
 (ns verify-attribution
-  (:require [clojure.string :as str]))
+  (:require [cljs.reader :as reader]
+            [clojure.string :as str]))
 
 (def fs (js/require "fs"))
 (def path-mod (js/require "path"))
@@ -20,7 +23,38 @@
 (def roots (if (empty? cli-paths) ["derived"] cli-paths))
 
 (def source-re #"UNdata|unstats\.un\.org|unsd/methodology|sdgapi")
-(def date-re #"retrieved-at|accessed|20\d\d-\d\d-\d\d")
+;; Retrieval-date keys (App QA #620): a date value only counts when it sits
+;; under a retrieval/access key. Prose dates elsewhere are ignored.
+(def date-key-re #"(?i)retriev|access")
+(def date-val-re #"^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})Z?)?$")
+(defn leap-year? [y]
+  (or (zero? (mod y 400))
+      (and (zero? (mod y 4)) (not (zero? (mod y 100))))))
+(defn valid-date? [s]
+  (when (string? s)
+    (when-let [[_ ys mos ds hs mis ss] (re-matches date-val-re s)]
+      (let [y (js/parseInt ys 10) mo (js/parseInt mos 10) d (js/parseInt ds 10)
+            dim [31 (if (leap-year? y) 29 28) 31 30 31 30 31 31 30 31 30 31]]
+        (and (<= 1900 y 2100) (<= 1 mo 12) (<= 1 d (nth dim (dec mo)))
+             (or (nil? hs)
+                 (let [h (js/parseInt hs 10) mi (js/parseInt mis 10)
+                       sec (js/parseInt ss 10)]
+                   (and (<= 0 h 23) (<= 0 mi 59) (<= 0 sec 59)))))))))
+;; Collect string leaves that sit in a retrieval-date context.
+(defn collect-dates [node date-ctx? acc]
+  (cond
+    (map? node) (doseq [[k v] node]
+                  (collect-dates v
+                                 (boolean
+                                  (or date-ctx?
+                                      (and (or (keyword? k) (string? k))
+                                           (re-find date-key-re
+                                                    (if (keyword? k) (name k) k)))))
+                                 acc))
+    (sequential? node) (doseq [x node] (collect-dates x date-ctx? acc))
+    (set? node) (doseq [x node] (collect-dates x date-ctx? acc))
+    (and date-ctx? (string? node)) (swap! acc conj node))
+  acc)
 
 (defn walk-edn [root acc]
   (doseq [e (.readdirSync fs root #js {:withFileTypes true})]
@@ -41,16 +75,30 @@
 (when (empty? files)
   (fail "no .edn files found"))
 
+(defn date-status [text]
+  ;; :ok, :no-value, or {:invalid [values]}.
+  (let [parsed (try (reader/read-string text) (catch js/Error _ nil))]
+    (if (nil? parsed)
+      :no-value
+      (let [found @(collect-dates parsed false (atom []))]
+        (cond
+          (empty? found) :no-value
+          (every? valid-date? found) :ok
+          :else {:invalid (vec (remove valid-date? found))})))))
 (def offenders
   (reduce (fn [v f]
             (let [text (.toString (.readFileSync fs f))
                   has-source (boolean (re-find source-re text))
-                  has-date (boolean (re-find date-re text))]
-              (println (str (if (and has-source has-date) "ok   " "MISS ")
+                  dst (if has-source (date-status text) :no-source)
+                  ok? (and has-source (= dst :ok))]
+              (println (str (if ok? "ok   " "MISS ")
                             f
                             (when-not has-source " (no source marker)")
-                            (when-not has-date " (no access/retrieval date)")))
-              (if (and has-source has-date) v (conj v f))))
+                            (when (= dst :no-value) " (no retrieval date value)")
+                            (when (map? dst)
+                              (str " (invalid retrieval date: "
+                                   (str/join ", " (:invalid dst)) ")"))))
+              (if ok? v (conj v f))))
           [] (sort files)))
 
 (when-not (empty? offenders)

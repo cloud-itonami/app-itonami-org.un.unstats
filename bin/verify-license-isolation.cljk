@@ -36,6 +36,7 @@
    "bin/verify-license-isolation.cljk"
    "bin/verify-series-addition.cljk"
    "derived/sdg-aggregates-without-iso3.edn"
+   "storage/byte-corrections.edn"
    "test/"])
 
 (def declared
@@ -66,10 +67,12 @@
 (defn skip? [p]
   (and (not in-fixture-run?)
        (str/starts-with? (.resolve path-mod cwd (str p)) fixtures-dir)))
+;; Dot-directories are skipped: runtime test scratch lives under test/.scratch/
+;; and is created and removed by the harness (verified absent afterwards).
 (defn scan-grants [dir]
   (doseq [e (.readdirSync fs dir #js {:withFileTypes true})]
     (let [n (.-name e)]
-      (when-not (or (= n ".git") (= n ".datalad"))
+      (when-not (or (= n ".git") (= n ".datalad") (str/starts-with? n "."))
         (let [p (.join path-mod dir n)]
           (when-not (skip? p)
             (cond
@@ -81,18 +84,24 @@
   (fail (str "license grant present while rights-holder decision pending (item #121): "
              (str/join ", " (sort @grant-hits)))))
 
-;; 2. Every declared pending file must still exist (deletion needs Legal eyes).
+;; 2. Every declared pending path must still exist (deletion needs Legal
+;;    eyes). Directory declarations (App QA #620) must be directories.
 (doseq [e declared]
-  (when-not (prefix-entry? e)
-    (when-not (.existsSync fs (.join path-mod root e))
-      (fail (str "declared pending file missing: " e)))))
+  (let [p (.join path-mod root (if (prefix-entry? e) (subs e 0 (dec (count e))) e))]
+    (cond
+      (not (.existsSync fs p))
+      (fail (str (if (prefix-entry? e)
+                   "declared quarantine directory missing: "
+                   "declared pending file missing: ") e))
+      (and (prefix-entry? e) (not (.isDirectory (.statSync fs p))))
+      (fail (str "declared quarantine directory is not a directory: " e)))))
 
 ;; 3. Every pending-marked text file must be in the declared set.
 (def undeclared (atom []))
 (defn scan-markers [dir]
   (doseq [e (.readdirSync fs dir #js {:withFileTypes true})]
     (let [n (.-name e)]
-      (when-not (or (= n ".git") (= n ".datalad"))
+      (when-not (or (= n ".git") (= n ".datalad") (str/starts-with? n "."))
         (let [p (.join path-mod dir n)]
           (cond
             (.isDirectory e) (when-not (skip? p) (scan-markers p))
