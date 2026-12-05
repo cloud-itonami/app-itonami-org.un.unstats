@@ -1,0 +1,5 @@
+{:fixture/id :attribution-wrong-type-date
+ :fixture/note "Synthetic negative: retrieval value is a number, not a date string. Source: UN SDG Global Database (UNSD)."
+ :source "https://unstats.un.org/sdgapi"
+ :retrieved-at 20260710
+ :entries []}

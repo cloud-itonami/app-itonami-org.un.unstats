@@ -1,0 +1,11 @@
+{:corrections/id :un-wording-corrections-2026-12
+ :corrections/note "Wording-only fixes (Legal #246/e10536 + App QA #620): README, DIFF :diff/sources, and catalog :consumers text changed without re-fetching bytes. storage/cid-manifest.edn rows and storage/yataverse-receipts stay the fetched-bytes history; corrected bytes are NOT mapped to those CIDs and were NOT re-uploaded. Existing published bytes are kept; corrections are recorded here only."
+ :corrections/entries
+ [{:path "derived/2026-11-21/DIFF.edn"
+   :old {:bytes 3625 :sha256 "345ef71c7fbd264b811dd6aab090cec6097a75730b8195975c1d6846d594a850" :cid "bafkreibul33ry755ezfychowvkyjbtwgbf5hk4ylqgkzoxa5nbdnlffika"}
+   :new {:bytes 4018 :sha256 "7bef366b04ed686cc0e5772c2e6a338ecb34d194388827b92d780df08fa7fe8e"}
+   :change "Legal #246/e10536 wording fix: UNdata-terms claims removed; SDG/M49 sources and dates separated; terms unconfirmed."}
+  {:path "raw/source-catalog.edn"
+   :old {:bytes 25091 :sha256 "904710a8e794f3b1c2b88680ce48ee1d5cef37b5109507f193d28016fc7a8fa6" :cid "bafkreieqi4ikrz4u6oy4foegqdher3q5ltxtpniqsud7de6sqalpy6upuy"}
+   :new {:bytes 25649 :sha256 "f7b340bd5f3b905c4a28e5efe9788c1e083acfbed03d3d446cbb32a37c7d8100"}
+   :change "BR01 :consumers pointer plus App QA #620 accurate default/args wording; no data switch."}]}

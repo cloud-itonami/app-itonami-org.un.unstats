@@ -1,0 +1,6 @@
+{:fixture/id :attribution-parent-missing-child-dated
+ :fixture/note "Synthetic negative: parent source record dateless; nested child is an independent dated record of another source. The child date must not count for the parent. Sources: UN SDG Global Database (UNSD), UNSD M49."
+ :source "https://unstats.un.org/sdgapi"
+ :sub {:source "https://unstats.un.org/unsd/methodology/m49/overview/"
+       :retrieved-at "2026-12-03"}
+ :entries []}

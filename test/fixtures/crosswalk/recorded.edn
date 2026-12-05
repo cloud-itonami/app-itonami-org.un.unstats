@@ -1,0 +1,6 @@
+{:crosswalk/id :fixture-crosswalk
+ :crosswalk/note "Synthetic dated copy with one RECORDED rename (001)."
+ :crosswalk/retrieved-at "2026-12-04"
+ :crosswalk/entries
+ [{:geo/m49 "001" :country/iso3 "FIX" :country/name "Fixtureland Alpha (renamed)"}
+  {:geo/m49 "002" :country/iso3 "DEM" :country/name "Demoland Beta"}]}

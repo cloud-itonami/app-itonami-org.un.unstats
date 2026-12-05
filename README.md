@@ -1,6 +1,6 @@
 # org.un.unstats
 
-`unstats.un.org` の UN SDG API から取得した、世界のSDG 7エネルギー指標 snapshot を保全する DataLad dataset です。地域識別子は国連 M49 (`geoAreaCode`) を原典どおり保存します。統合 datom は `etzhayyim/global-energy-datoms` が生成します。
+`unstats.un.org` の UN SDG API から取得した、世界のSDG 7エネルギー指標 snapshot を保全する DataLad dataset です。地域識別子は国連 M49 (`geoAreaCode`) を原典どおり保存します。統合 datom は `cloud-itonami/app-itonami-global-energy-datoms` が生成します。
 
 この dataset は、電力アクセス（SDG 7.1.1）と最終消費に占める再生可能エネルギー比率（SDG 7.2.1）を保持します。都市部・農村部の内訳を含む7.1.1について、統合層は国全体を表す `ALLAREA` のみを投影します。
 
@@ -15,7 +15,7 @@
 
 ## 2026-11-21 snapshot（`:snapshots`）
 
-2026-11-21 の drift 報告で M49 overview page が pinned hash と一致しなくなったため、同ページと2系列の2022年応答を新しい dated set として保全します。既存ファイルは一切上書きしません。energy projection が読む pinned revision（2026-07-10）はそのまま残し、新 set へ移るかは owner が決めます。
+2026-11-21 の drift 報告で M49 overview page が pinned hash と一致しなくなったため、同ページと2系列の2022年応答を新しい dated set として保全します。既存ファイルは一切上書きしません。pinned 2026-07-10 set はそのまま残し、新 set へ移るかは owner が決めます（切替は行いません）。固定 consumer（`cloud-itonami/app-itonami-global-energy-datoms@f964d667`）は引数なし既定で `2026-11-21` を選択しますが、実際の稼働引数は未確認です。
 
 * `raw/m49/2026-11-21/overview-en.html`: catalogued `:url` の再取得（1 request、redirect なし）。新 sha256 は `:snapshots` に記録。旧ページとの差分は表記の1列のみで、M49 `520` の国名が `Nauru` → `Naoero` に変わっています（各言語の翻訳表も同変更）。
 * `raw/sdg/2026-11-21/`: 2系列の2022年を `pageSize=1000` で再取得。各1ページ（`EG_ACS_ELEC` 753件、`EG_FEC_RNEW` 271件、件数は旧 snapshot と一致）。値の改訂はありません。旧 snapshot との差分は `520` の `geoAreaName` のみで、応答 metadata の `dimensions` に `Reporting Type` の `Regional` code が増えています。
@@ -35,6 +35,10 @@
 
 この repo で作った部分（`bin/verify-sdg-gap-list.cljk`、`derived/sdg-aggregates-without-iso3.edn`）の license は権利者の決定待ち。`raw/`・`derived/` の原典 data は各出典の条件のまま。
 
+## 負の対照 harness（ZB18-R3、AWAI-3618）
+
+`nbb test/run.cljk`（repo root から、file 読みと local verifier 実行のみ、network なし）が既存 3 本の verifier に加え、hash drift 時の dated set + `DIFF.edn` 強制（NG02）、dated set 無断利用防止（NG03）、`derived/*.edn` への出典伝播（NG04、`bin/verify-attribution.cljk`）、国名入替検査（NG05）、下流ポインタ pin と正名（BR01、`raw/source-catalog.edn` の `:consumers`）、set-level pin 表明（DR01）、series 追加手順（SG01、`bin/verify-series-addition.cljk`）、license-pending 隔離（`bin/verify-license-isolation.cljk`）を検証します。fixture は `test/fixtures/` の synthetic data のみです。LICENSE は権利者決定（item #121）まで追加しません。
+
 ## Sources
 
-Country/area and regional codes and names: United Nations Statistics Division, Standard Country or Area Codes for Statistical Use (M49), https://unstats.un.org/unsd/methodology/m49/ (accessed 2026-07-10; re-fetch accessed 2026-11-21). Indicator data: UN SDG Global Database via the UNSD SDG API v1, https://unstats.un.org/sdgapi (accessed 2026-07-10 for the pinned 2022 snapshots; 2026-11-21 for the 2000–2023 series and the dated snapshots). Source: UNdata / UNSD, redistributed with citation under the UNdata terms of use. Alpha-3 codes are ISO 3166-1, maintained by ISO. Not endorsed by the United Nations. The designations used do not imply any opinion concerning the legal status of any country or area.
+Country/area and regional codes and names: UNSD M49 Standard Country or Area Codes for Statistical Use, https://unstats.un.org/unsd/methodology/m49/overview/ (retrieved 2026-07-10; retrieved again 2026-11-21). Indicator data: UN SDG Global Database (UNSD) via the SDG API v1, https://unstats.un.org/sdgapi (retrieved 2026-07-10 for the pinned 2022 snapshots; 2026-11-21 for the 2000–2023 series and the dated snapshots). Terms of use are unconfirmed; no permission is inferred. Alpha-3 codes are ISO 3166-1, maintained by ISO. Not endorsed by the United Nations. The designations used do not imply any opinion concerning the legal status of any country or area.
